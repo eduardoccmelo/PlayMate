@@ -49,6 +49,36 @@ export type ApiGame = {
   paymentInfo: string;
   playerNotice: string;
   createdByUserId: string;
+  /** A participant creator organizes only this game. */
+  createdByRole: "admin" | "participant";
+  /** Set while a team split is active. Scores arrive as decimal strings. */
+  teamsDrawnAt: string | null;
+  teamAScore: string | number | null;
+  teamBScore: string | number | null;
+};
+
+export type ApiBalanceSummary = {
+  standardCount: number;
+  standardLimit: number;
+  lateRebalanceUsed: boolean;
+  windowStartsAt: string;
+  windowEndsAt: string;
+  latest: {
+    triggerType: "organizer" | "late_rebalance";
+    standardBalanceNumber: number | null;
+    generatedAt: string;
+    /** Only sent to viewers who manage the game. */
+    triggeredByName: string | null;
+    rescheduledByName: string | null;
+  } | null;
+};
+
+export type ApiScheduleChange = {
+  previousStartsAt: string;
+  currentStartsAt: string;
+  changedAt: string;
+  changedByName: string;
+  wasBroughtForward: boolean;
 };
 
 export type ApiParticipant = {
@@ -80,6 +110,8 @@ export type ApiGameDetail = {
   };
   confirmed: ApiParticipant[];
   waitingList: ApiParticipant[];
+  balance: ApiBalanceSummary;
+  lastScheduleChange: ApiScheduleChange | null;
 };
 
 export type ApiGameDraft = {
@@ -101,6 +133,8 @@ export type ApiGameDraft = {
 
 export type ApiPlayer = {
   id: string;
+  /** "game" for a guest who belongs to one game only. */
+  accessScope: "group" | "game";
   displayName: string;
   ownerUserId: string | null;
   isGuest: boolean;
@@ -111,12 +145,36 @@ export type ApiPlayer = {
   position: "goleiro" | "defesa" | "ataque" | "neutro";
 };
 
+/** A game reached by code, outside the viewer's group memberships. */
+export type ApiGuestGame = {
+  groupId: string;
+  groupName: string;
+  detail: ApiGameDetail;
+};
+
 export type ApiPlayerDraft = {
   displayName?: string;
   level?: number | null;
   mobility?: NonNullable<ApiPlayer["mobility"]>;
   condition?: ApiPlayer["condition"];
   position?: ApiPlayer["position"];
+};
+
+export type ApiMember = {
+  userId: string;
+  displayName: string;
+  role: "owner" | "admin" | "participant";
+  joinedAt: string;
+  playerId: string | null;
+};
+
+/** One admin's ballot for one attribute: level 1-5, mobility 1-3. */
+export type ApiVote = {
+  playerId: string;
+  adminUserId: string;
+  attribute: "level" | "mobility";
+  value: number;
+  updatedAt: string;
 };
 
 const withToken = (token: string): HeadersInit => ({
@@ -220,6 +278,31 @@ export const apiRepository = {
       headers: withToken(token),
       body: JSON.stringify(changes),
     }),
+  listMembers: (token: string, groupId: string) =>
+    apiFetch<ApiMember[]>(`/v1/groups/${groupId}/members`, {
+      headers: withToken(token),
+    }),
+  /** Admins only. */
+  listVotes: (token: string, groupId: string) =>
+    apiFetch<ApiVote[]>(`/v1/groups/${groupId}/votes`, {
+      headers: withToken(token),
+    }),
+  /** Record or (value null) withdraw the caller's ballot; returns the player. */
+  castVote: (
+    token: string,
+    groupId: string,
+    playerId: string,
+    attribute: ApiVote["attribute"],
+    value: number | null,
+  ) =>
+    apiFetch<ApiPlayer>(
+      `/v1/groups/${groupId}/players/${playerId}/votes/${attribute}`,
+      {
+        method: "PUT",
+        headers: withToken(token),
+        body: JSON.stringify({ value }),
+      },
+    ),
   archivePlayer: (token: string, groupId: string, playerId: string) =>
     apiFetch<void>(`/v1/groups/${groupId}/players/${playerId}`, {
       method: "DELETE",
@@ -252,6 +335,38 @@ export const apiRepository = {
       method: "PATCH",
       headers: withToken(token),
       body: JSON.stringify(changes),
+    }),
+  /** Organizers only; the previous code stops working. */
+  rotateGameJoinCode: (token: string, gameId: string) =>
+    apiFetch<{ joinCode: string }>(`/v1/games/${gameId}/join-code`, {
+      method: "POST",
+      headers: withToken(token),
+    }),
+  /** Join one game by code; non-members get game-only access. */
+  joinGameByCode: (token: string, joinCode: string) =>
+    apiFetch<ApiGameDetail>("/v1/games/join", {
+      method: "POST",
+      headers: withToken(token),
+      body: JSON.stringify({ joinCode }),
+    }),
+  listGuestGames: (token: string) =>
+    apiFetch<ApiGuestGame[]>("/v1/me/games", { headers: withToken(token) }),
+  /** An organizer's manual guest for one game, put straight on its list. */
+  addGameGuest: (
+    token: string,
+    gameId: string,
+    guest: { displayName: string; position: ApiPlayer["position"]; condition: ApiPlayer["condition"] },
+  ) =>
+    apiFetch<ApiGameDetail>(`/v1/games/${gameId}/guests`, {
+      method: "POST",
+      headers: withToken(token),
+      body: JSON.stringify(guest),
+    }),
+  /** One manual draw; the server enforces eligibility and the 3 + 1 quota. */
+  drawTeams: (token: string, gameId: string) =>
+    apiFetch<ApiGameDetail>(`/v1/games/${gameId}/team-balance`, {
+      method: "POST",
+      headers: withToken(token),
     }),
   deleteGame: (token: string, gameId: string) =>
     apiFetch<void>(`/v1/games/${gameId}`, {

@@ -45,6 +45,21 @@ class PlayerPosition(StrEnum):
     NEUTRO = "neutro"
 
 
+class GameCreatorRole(StrEnum):
+    ADMIN = "admin"
+    PARTICIPANT = "participant"
+
+
+class TeamBalanceTrigger(StrEnum):
+    ORGANIZER = "organizer"
+    LATE_REBALANCE = "late_rebalance"
+
+
+class SkillAttribute(StrEnum):
+    LEVEL = "level"
+    MOBILITY = "mobility"
+
+
 class CurrencyCode(StrEnum):
     EUR = "EUR"
     USD = "USD"
@@ -107,6 +122,9 @@ PG_ENUMS: dict[str, type[StrEnum]] = {
     "player_condition": PlayerCondition,
     "player_position": PlayerPosition,
     "currency_code": CurrencyCode,
+    "player_skill_attribute": SkillAttribute,
+    "team_balance_trigger": TeamBalanceTrigger,
+    "game_creator_role": GameCreatorRole,
     "participant_status": ParticipantStatus,
     "team_side": TeamSide,
     "request_kind": RequestKind,

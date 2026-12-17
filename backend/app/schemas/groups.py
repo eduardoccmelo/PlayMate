@@ -1,8 +1,16 @@
+from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import Field
 
-from app.domain.enums import GroupRole, PlayerCondition, PlayerMobility, PlayerPosition
+from app.domain.enums import (
+    GroupRole,
+    PlayerCondition,
+    PlayerMobility,
+    PlayerPosition,
+    SkillAttribute,
+)
 from app.schemas.common import CamelModel
 
 
@@ -48,6 +56,8 @@ class JoinCodeResponse(CamelModel):
 
 class PlayerResponse(CamelModel):
     id: UUID
+    #: "game" for a guest who belongs to one game only (no voting board).
+    access_scope: Literal["group", "game"] = "group"
     display_name: str
     #: The linked account, or None for a manual guest.
     owner_user_id: UUID | None
@@ -73,3 +83,25 @@ class UpdatePlayerRequest(CamelModel):
     mobility: PlayerMobility | None = None
     condition: PlayerCondition | None = None
     position: PlayerPosition | None = None
+
+
+class MemberResponse(CamelModel):
+    user_id: UUID
+    display_name: str
+    role: GroupRole
+    joined_at: datetime
+    #: The member's linked profile in this group.
+    player_id: UUID | None
+
+
+class VoteRequest(CamelModel):
+    #: null withdraws the ballot.
+    value: int | None
+
+
+class VoteResponse(CamelModel):
+    player_id: UUID
+    admin_user_id: UUID
+    attribute: SkillAttribute
+    value: int
+    updated_at: datetime

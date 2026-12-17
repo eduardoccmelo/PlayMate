@@ -25,6 +25,7 @@ from app.db.base import Base, created_at_column, pg_enum, updated_at_column
 from app.domain.enums import (
     CancelReason,
     CurrencyCode,
+    GameCreatorRole,
     GameStatus,
     ParticipantStatus,
     TeamSide,
@@ -58,6 +59,9 @@ class Game(Base):
         CheckConstraint(
             "(teams_drawn_at IS NULL) OR (team_a_score IS NOT NULL AND team_b_score IS NOT NULL)",
             name="scores_require_draw",
+        ),
+        CheckConstraint(
+            "balance_window_starts_at < balance_window_ends_at", name="balance_window_order"
         ),
         CheckConstraint(
             "payment_deadline_days IS NULL OR payment_deadline_days BETWEEN 1 AND 7",
@@ -103,6 +107,14 @@ class Game(Base):
     duration_minutes: Mapped[int] = mapped_column(Integer, nullable=False)
     starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    #: Migration 0005. The final rebalance is allowed inside this window; a
+    #: reschedule moves it, nothing else does.
+    balance_window_starts_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    balance_window_ends_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
 
     location: Mapped[str] = mapped_column(Text, server_default=text("''"), nullable=False)
     court_number: Mapped[str] = mapped_column(Text, server_default=text("''"), nullable=False)
@@ -139,6 +151,12 @@ class Game(Base):
 
     legacy_ref: Mapped[str | None] = mapped_column(Text)
     created_by_user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    #: Migration 0006. A participant creator organizes only this game.
+    created_by_role: Mapped[GameCreatorRole] = mapped_column(
+        pg_enum(GameCreatorRole, "game_creator_role"),
+        server_default=text("'admin'"),
+        nullable=False,
+    )
     created_at: Mapped[datetime] = created_at_column()
     updated_at: Mapped[datetime] = updated_at_column()
 

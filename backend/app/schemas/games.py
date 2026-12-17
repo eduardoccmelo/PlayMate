@@ -7,8 +7,12 @@ from pydantic import Field
 from app.domain.enums import (
     CancelReason,
     CurrencyCode,
+    GameCreatorRole,
     GameStatus,
     ParticipantStatus,
+    PlayerCondition,
+    PlayerPosition,
+    TeamBalanceTrigger,
     TeamSide,
 )
 from app.schemas.common import CamelModel
@@ -88,6 +92,7 @@ class GameResponse(CamelModel):
     team_a_score: Decimal | None
     team_b_score: Decimal | None
     created_by_user_id: UUID
+    created_by_role: GameCreatorRole
 
 
 class ViewerAccessResponse(CamelModel):
@@ -104,11 +109,42 @@ class ViewerAccessResponse(CamelModel):
     can_manage_game: bool
 
 
+class BalanceEntryResponse(CamelModel):
+    trigger_type: TeamBalanceTrigger
+    standard_balance_number: int | None
+    generated_at: datetime
+    #: Who drew; only sent to viewers who manage the game.
+    triggered_by_name: str | None
+    #: Who moved the game earlier, when that opened the final window early.
+    rescheduled_by_name: str | None
+
+
+class BalanceSummaryResponse(CamelModel):
+    """The 3 + 1 quota and the final-rebalance window."""
+
+    standard_count: int
+    standard_limit: int
+    late_rebalance_used: bool
+    window_starts_at: datetime
+    window_ends_at: datetime
+    latest: BalanceEntryResponse | None
+
+
+class ScheduleChangeResponse(CamelModel):
+    previous_starts_at: datetime
+    current_starts_at: datetime
+    changed_at: datetime
+    changed_by_name: str
+    was_brought_forward: bool
+
+
 class GameDetailResponse(CamelModel):
     game: GameResponse
     viewer_access: ViewerAccessResponse
     confirmed: list[ParticipantResponse]
     waiting_list: list[ParticipantResponse]
+    balance: BalanceSummaryResponse
+    last_schedule_change: ScheduleChangeResponse | None
 
 
 class CreateGameResponse(CamelModel):
@@ -130,5 +166,27 @@ class ReorderRequest(CamelModel):
     ordered_ids: list[UUID]
 
 
+class JoinGameByCodeRequest(CamelModel):
+    join_code: str
+
+
+class GameJoinCodeResponse(CamelModel):
+    join_code: str
+
+
+class CreateGameGuestRequest(CamelModel):
+    display_name: str = Field(min_length=1, max_length=80)
+    position: PlayerPosition = PlayerPosition.NEUTRO
+    condition: PlayerCondition = PlayerCondition.NEUTRO
+
+
 class CancelGameRequest(CamelModel):
     reason: CancelReason = CancelReason.MANUAL
+
+
+class GuestGameResponse(CamelModel):
+    """A game the viewer reaches by code, outside group membership."""
+
+    group_id: UUID
+    group_name: str
+    detail: GameDetailResponse

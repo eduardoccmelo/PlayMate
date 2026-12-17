@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { gameFromApi, groupFromApi, localIdForApi } from "./apiMappers";
+import {
+  adminsFromApi,
+  gameFromApi,
+  groupFromApi,
+  guestGroupFromApi,
+  localIdForApi,
+  skillVotesFromApi,
+} from "./apiMappers";
 import type {
   ApiGameDetail,
   ApiParticipant,
@@ -52,6 +59,10 @@ const detail = (
     paymentInfo: "",
     playerNotice: "",
     createdByUserId: "user-admin",
+    createdByRole: "admin",
+    teamsDrawnAt: null,
+    teamAScore: null,
+    teamBScore: null,
   },
   viewerAccess: {
     kind: "member",
@@ -66,10 +77,20 @@ const detail = (
   },
   confirmed,
   waitingList,
+  balance: {
+    standardCount: 0,
+    standardLimit: 3,
+    lateRebalanceUsed: false,
+    windowStartsAt: "2026-12-01T18:45:00Z",
+    windowEndsAt: "2026-12-01T20:30:00Z",
+    latest: null,
+  },
+  lastScheduleChange: null,
 });
 
 const directoryPlayer = (overrides: Partial<ApiPlayer>): ApiPlayer => ({
   id: "22222222-2222-2222-2222-222222222222",
+  accessScope: "group",
   displayName: "Guest",
   ownerUserId: null,
   isGuest: true,
@@ -177,5 +198,94 @@ describe("groupFromApi", () => {
       viewer,
     });
     expect(group.admins).toEqual([]);
+  });
+});
+
+describe("skill votes and admins", () => {
+  const player = "55555555-0000-0000-0000-000000000000";
+
+  it("merges per-attribute ballots into one entry per admin and player", () => {
+    const votes = skillVotesFromApi([
+      { playerId: player, adminUserId: "a1", attribute: "level", value: 4, updatedAt: "2026-11-01T10:00:00Z" },
+      { playerId: player, adminUserId: "a1", attribute: "mobility", value: 3, updatedAt: "2026-11-02T10:00:00Z" },
+      { playerId: player, adminUserId: "a2", attribute: "level", value: 2, updatedAt: "2026-11-01T09:00:00Z" },
+    ]);
+    expect(votes).toEqual([
+      { playerId: localIdForApi(player), adminUserId: "a1", level: 4, mobility: 3, updatedAt: "2026-11-02T10:00:00Z" },
+      { playerId: localIdForApi(player), adminUserId: "a2", level: 2, updatedAt: "2026-11-01T09:00:00Z" },
+    ]);
+  });
+
+  it("lists only owners and admins, with their linked player", () => {
+    const admins = adminsFromApi([
+      { userId: "u1", displayName: "Owner", role: "owner", joinedAt: "t1", playerId: player },
+      { userId: "u2", displayName: "Member", role: "participant", joinedAt: "t2", playerId: null },
+      { userId: "u3", displayName: "Admin", role: "admin", joinedAt: "t3", playerId: null },
+    ]);
+    expect(admins.map((admin) => [admin.displayName, admin.role, admin.playerId])).toEqual([
+      ["Owner", "owner", localIdForApi(player)],
+      ["Admin", "admin", undefined],
+    ]);
+  });
+});
+
+describe("team balance mapping", () => {
+  it("rebuilds the active split, the quota and the latest draw", () => {
+    const ann = participant({ id: "p-a", playerId: "aaaaaaaa-0000-0000-0000-000000000000", displayName: "Ann", team: "A" });
+    const bob = participant({ id: "p-b", playerId: "bbbbbbbb-0000-0000-0000-000000000000", displayName: "Bob", team: "B" });
+    const base = detail([ann, bob]);
+    const group = groupFromApi({
+      membership: { id: "group-1", name: "Night", publicSlug: "night", timezone: "Europe/Lisbon", role: "admin" },
+      directory: [],
+      details: [{
+        ...base,
+        game: { ...base.game, teamsDrawnAt: "2026-11-30T10:00:00Z", teamAScore: "3.25", teamBScore: "3.00" },
+        balance: {
+          ...base.balance,
+          standardCount: 2,
+          latest: {
+            triggerType: "organizer",
+            standardBalanceNumber: 2,
+            generatedAt: "2026-11-30T10:00:00Z",
+            triggeredByName: "Organizer",
+            rescheduledByName: null,
+          },
+        },
+      }],
+      viewer,
+    });
+    const game = group.games[0];
+    expect(game.teams?.teamA.map((player) => player.name)).toEqual(["Ann"]);
+    expect(game.teams?.teamB.map((player) => player.name)).toEqual(["Bob"]);
+    expect([game.teams?.sumA, game.teams?.sumB]).toEqual([3.25, 3]);
+    expect(game.balanceCount).toBe(2);
+    expect(game.balanceWindowStartAt).toBe("2026-12-01T18:45:00Z");
+    expect(game.balanceHistory).toEqual([
+      { triggeredAt: "2026-11-30T10:00:00Z", type: "admin", adminName: "Organizer", rescheduledByName: undefined, count: 2 },
+    ]);
+  });
+
+  it("shows no teams when no split is active", () => {
+    const game = gameFromApi(detail([participant({ team: null })]));
+    expect(game.teams).toBeNull();
+    expect(game.balanceHistory).toEqual([]);
+  });
+});
+
+describe("guestGroupFromApi", () => {
+  it("holds only the coded games and marks the viewer's own entry game-only", () => {
+    const own = participant({ id: "p-me", playerId: "cccccccc-0000-0000-0000-000000000000", userId: viewer.id, displayName: "Alex" });
+    const other = participant({ id: "p-o", playerId: "dddddddd-0000-0000-0000-000000000000", userId: "user-x", displayName: "Xavi" });
+    const base = detail([own, other]);
+    const group = guestGroupFromApi(
+      [{ groupId: "group-9", groupName: "Elsewhere", detail: { ...base, game: { ...base.game, createdByRole: "participant" } } }],
+      viewer,
+    );
+    expect(group).toMatchObject({ id: "group-9", name: "Elsewhere", guestOnly: true, admins: [] });
+    expect(group.games).toHaveLength(1);
+    expect(group.games[0].createdByRole).toBe("participant");
+    const me = group.players.find((player) => player.ownerUserId === viewer.id);
+    expect(me?.accessScope).toBe("game");
+    expect(group.players.find((player) => player.name === "Xavi")?.accessScope).toBe("group");
   });
 });

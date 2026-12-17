@@ -1,7 +1,7 @@
 """Game scheduling and the viewer's calculated permissions."""
 
 from dataclasses import dataclass
-from datetime import date, time
+from datetime import date, time, timedelta
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -13,6 +13,7 @@ from app.db.models import Game, GameAccessRequest, GameParticipant, Group
 from app.domain.enums import (
     AccessStatus,
     CancelReason,
+    GameCreatorRole,
     GameStatus,
     GroupRole,
     ParticipantStatus,
@@ -21,6 +22,8 @@ from app.domain.errors import Conflict, NotFound
 from app.domain.groups import find_membership, get_group
 
 JOIN_CODE_LENGTH = 8
+#: The one final rebalance opens this long before kickoff.
+FINAL_REBALANCE_LEAD = timedelta(minutes=15)
 
 
 @dataclass
@@ -73,6 +76,8 @@ async def create_game(
         duration_minutes=duration_minutes,
         starts_at=starts_at,
         ends_at=ends_at,
+        balance_window_starts_at=starts_at - FINAL_REBALANCE_LEAD,
+        balance_window_ends_at=ends_at,
         max_players=max_players,
         created_by_user_id=created_by_user_id,
         **fields,
@@ -105,6 +110,9 @@ def recompute_schedule(game: Game, group: Group) -> None:
     game.starts_at, game.end_time, game.ends_at = wall_clock_window(
         game.game_date, game.start_time, game.duration_minutes, group.timezone
     )
+    # The final-rebalance window follows the schedule; the quota does not.
+    game.balance_window_starts_at = game.starts_at - FINAL_REBALANCE_LEAD
+    game.balance_window_ends_at = game.ends_at
 
 
 async def cancel_game(
@@ -157,6 +165,11 @@ async def viewer_access(
 
     if membership is not None:
         is_admin = membership.role in (GroupRole.OWNER, GroupRole.ADMIN)
+        # A participant who created this game organizes it, and only it.
+        is_organizer = (
+            game.created_by_role is GameCreatorRole.PARTICIPANT
+            and game.created_by_user_id == user_id
+        )
         return ViewerAccess(
             kind="admin" if is_admin else "member",
             status="active",
@@ -166,8 +179,8 @@ async def viewer_access(
             can_join=open_game,
             can_leave=open_game,
             can_update_own_payment=True,
-            can_draw_teams=is_admin and open_game,
-            can_manage_game=is_admin,
+            can_draw_teams=(is_admin or is_organizer) and open_game,
+            can_manage_game=is_admin or is_organizer,
         )
 
     request = (
